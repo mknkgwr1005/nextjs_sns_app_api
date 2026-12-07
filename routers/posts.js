@@ -7,7 +7,7 @@ const prisma = require("../lib/prisma");
 router.post("/post", isAuthenticated, async (req, res) => {
   const { content, mediaUrl } = req.body;
 
-  if (!content) {
+  if (!content && !mediaUrl) {
     return res.status(400).json({ message: "投稿内容がありません" });
   }
 
