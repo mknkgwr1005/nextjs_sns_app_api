@@ -110,7 +110,7 @@ router.get("/get_parent_post/:parentId", isAuthenticated, async (req, res) => {
 
 //最新のポスト取得
 router.get("/get_latest_post", isAuthenticated, async (req, res) => {
-  const { postLength } = req.params;
+  const postLength = Number.parseInt(req.query.postLength, 10) || 10;
 
   try {
     const latestPosts = await prisma.post.findMany({
@@ -118,6 +118,7 @@ router.get("/get_latest_post", isAuthenticated, async (req, res) => {
         parentId: null,
       },
       take: postLength,
+      orderBy: { createdAt: "desc" },
       include: {
         likes: true,
         replies: {
@@ -141,6 +142,7 @@ router.get("/get_latest_post", isAuthenticated, async (req, res) => {
 
     const reposts = await prisma.repost.findMany({
       take: postLength,
+      orderBy: { createdAt: "desc" },
       include: {
         user: { include: { profile: true } }, // ← リポストした人
         post: {
@@ -176,7 +178,7 @@ router.get("/get_latest_post", isAuthenticated, async (req, res) => {
     }));
 
     const timeline = [...formattedPosts, ...formattedReposts].sort(
-      (a, b) => new Date(b.createdAt) - new Date(a.createdAt)
+      (a, b) => new Date(b.createdAt) - new Date(a.createdAt),
     );
 
     return res.json(timeline);
@@ -188,7 +190,7 @@ router.get("/get_latest_post", isAuthenticated, async (req, res) => {
 
 // フォロー中のユーザーのポストのみ取得
 router.get("/get_following_post", isAuthenticated, async (req, res) => {
-  const { postLength } = req.params;
+  const postLength = Number.parseInt(req.query.postLength, 10) || 10;
   const userId = req.userId;
 
   try {
@@ -231,6 +233,7 @@ router.get("/get_following_post", isAuthenticated, async (req, res) => {
 
     const reposts = await prisma.repost.findMany({
       take: postLength,
+      orderBy: { createdAt: "desc" },
       where: {
         userId: { in: ids },
       },
@@ -269,7 +272,7 @@ router.get("/get_following_post", isAuthenticated, async (req, res) => {
     }));
 
     const timeline = [...formattedPosts, ...formattedReposts].sort(
-      (a, b) => new Date(b.createdAt) - new Date(a.createdAt)
+      (a, b) => new Date(b.createdAt) - new Date(a.createdAt),
     );
 
     return res.json(timeline);

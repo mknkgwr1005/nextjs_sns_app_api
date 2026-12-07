@@ -89,8 +89,9 @@ router.get("/follow_count/:userId", isAuthenticated, async (req, res) => {
     const isOwnProfile = loginUserId === parseInt(userId);
 
     res.status(200).json({
-      followingCount: user.following.length, // 対象ユーザーがフォローしてる数
-      followersCount: user.followers.length, // 対象ユーザーがフォローされてる数
+      // Prismaのrelation名と意味が逆転しているため、ここで意味を揃える
+      followingCount: user.followers.length, // 対象ユーザーがフォローしてる数
+      followersCount: user.following.length, // 対象ユーザーがフォローされてる数
       isFollowing: !!isFollowing,
       isFollowed: !!isFollowed,
       isOwnProfile: isOwnProfile, // 自分のプロフィールかどうか
@@ -98,6 +99,86 @@ router.get("/follow_count/:userId", isAuthenticated, async (req, res) => {
   } catch (error) {
     console.error("フォローカウント取得エラー:", error);
     res.status(500).json({ message: "サーバーエラー" });
+  }
+});
+
+// フォロー中/フォロワーのユーザー一覧を取得
+router.get("/follow_list/:userId", isAuthenticated, async (req, res) => {
+  const { userId } = req.params;
+  const listType = req.query.type;
+
+  if (listType !== "following" && listType !== "followers") {
+    return res.status(400).json({
+      message: "type は following または followers を指定してください。",
+    });
+  }
+
+  try {
+    const targetUserId = parseInt(userId);
+
+    if (Number.isNaN(targetUserId)) {
+      return res.status(400).json({ message: "userId が不正です。" });
+    }
+
+    const targetUser = await prisma.user.findUnique({
+      where: { id: targetUserId },
+      select: { id: true },
+    });
+
+    if (!targetUser) {
+      return res
+        .status(404)
+        .json({ message: "ユーザーが見つかりませんでした。" });
+    }
+
+    if (listType === "following") {
+      const followingUsers = await prisma.follow.findMany({
+        where: {
+          followerId: targetUserId,
+        },
+        include: {
+          following: {
+            include: {
+              profile: true,
+            },
+          },
+        },
+      });
+
+      return res.status(200).json({
+        listType,
+        users: followingUsers.map((follow) => ({
+          userId: follow.following.id,
+          username: follow.following.username,
+          profileImageUrl: follow.following.profile?.profileImageUrl ?? null,
+        })),
+      });
+    }
+
+    const followerUsers = await prisma.follow.findMany({
+      where: {
+        followingId: targetUserId,
+      },
+      include: {
+        follower: {
+          include: {
+            profile: true,
+          },
+        },
+      },
+    });
+
+    return res.status(200).json({
+      listType,
+      users: followerUsers.map((follow) => ({
+        userId: follow.follower.id,
+        username: follow.follower.username,
+        profileImageUrl: follow.follower.profile?.profileImageUrl ?? null,
+      })),
+    });
+  } catch (error) {
+    console.error("フォロー一覧取得エラー:", error);
+    return res.status(500).json({ message: "サーバーエラー" });
   }
 });
 
