@@ -161,10 +161,12 @@ router.get("/get_parent_post/:parentId", isAuthenticated, async (req, res) => {
         id: true,
         content: true,
         createdAt: true,
+        authorId: true,
         author: {
           select: {
             id: true,
             username: true,
+            accountId: true,
             profile: {
               select: {
                 profileImageUrl: true,
