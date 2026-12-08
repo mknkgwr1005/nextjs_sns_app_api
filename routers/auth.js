@@ -59,7 +59,13 @@ router.post("/register", async (req, res) => {
 //ユーザーログインAPI
 router.post("/login", async (req, res) => {
   const { email, password } = req.body;
-  const user = await prisma.user.findUnique({ where: { email } });
+  let user;
+  try {
+    user = await prisma.user.findUnique({ where: { email } });
+  } catch (error) {
+    console.error("Login user lookup failed", error.name, error.code ?? "");
+    return res.status(500).json({ error: "Unable to log in right now" });
+  }
 
   if (!user || !(await bcrypt.compare(password, user.password))) {
     return res

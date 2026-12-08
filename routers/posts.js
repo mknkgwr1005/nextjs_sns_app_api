@@ -3,9 +3,11 @@ const isAuthenticated = require("../middlewares/isAuthenticated");
 
 const prisma = require("../lib/prisma");
 
-const SUPABASE_URL = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL;
+const SUPABASE_URL =
+  process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL;
 const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
-const SUPABASE_STORAGE_BUCKET = process.env.SUPABASE_STORAGE_BUCKET || "post-images";
+const SUPABASE_STORAGE_BUCKET =
+  process.env.SUPABASE_STORAGE_BUCKET || "post-images";
 
 // ポスト投稿
 router.post("/post", isAuthenticated, async (req, res) => {
@@ -55,7 +57,9 @@ router.post("/upload_signed_url", isAuthenticated, async (req, res) => {
   }
 
   if (!contentType.startsWith("image/")) {
-    return res.status(400).json({ message: "画像ファイルのみアップロード可能です" });
+    return res
+      .status(400)
+      .json({ message: "画像ファイルのみアップロード可能です" });
   }
 
   if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
@@ -179,14 +183,21 @@ router.get("/get_parent_post/:parentId", isAuthenticated, async (req, res) => {
 //最新のポスト取得
 router.get("/get_latest_post", isAuthenticated, async (req, res) => {
   const postLength = Number.parseInt(req.query.postLength, 10) || 10;
+  const searchWord = req.query.searchWord;
+  if (searchWord !== undefined && typeof searchWord !== "string") {
+    return res.status(400).json({ message: "検索ワードが無効です" });
+  }
+  const searchText = searchWord?.replace(/　/g, " ").trim();
+  const contentFilter = searchText?.replace(/[\\%_]/g, "\\$&");
 
   try {
     const latestPosts = await prisma.post.findMany({
       where: {
         parentId: null,
+        ...(contentFilter ? { content: { contains: contentFilter } } : {}),
       },
       take: postLength,
-      orderBy: { createdAt: "desc" },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       include: {
         likes: true,
         replies: {
@@ -207,6 +218,14 @@ router.get("/get_latest_post", isAuthenticated, async (req, res) => {
         _count: { select: { replies: true, likes: true, reposts: true } },
       },
     });
+
+    const formattedPosts = latestPosts.map((p) => ({
+      type: "post",
+      createdAt: p.createdAt,
+      post: p,
+    }));
+
+    if (searchText) return res.json(formattedPosts);
 
     const reposts = await prisma.repost.findMany({
       take: postLength,
@@ -231,12 +250,6 @@ router.get("/get_latest_post", isAuthenticated, async (req, res) => {
         },
       },
     });
-
-    const formattedPosts = latestPosts.map((p) => ({
-      type: "post",
-      createdAt: p.createdAt,
-      post: p,
-    }));
 
     const formattedReposts = reposts.map((r) => ({
       type: "repost",
