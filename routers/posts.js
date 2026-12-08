@@ -3,6 +3,10 @@ const isAuthenticated = require("../middlewares/isAuthenticated");
 
 const prisma = require("../lib/prisma");
 
+const SUPABASE_URL = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL;
+const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
+const SUPABASE_STORAGE_BUCKET = process.env.SUPABASE_STORAGE_BUCKET || "post-images";
+
 // ポスト投稿
 router.post("/post", isAuthenticated, async (req, res) => {
   const { content, mediaUrl } = req.body;
@@ -37,6 +41,70 @@ router.post("/post", isAuthenticated, async (req, res) => {
   } catch (error) {
     console.log(error);
     res.status(500).json({ message: "サーバーエラーです" });
+  }
+});
+
+// 画像アップロード用の署名URLを発行
+router.post("/upload_signed_url", isAuthenticated, async (req, res) => {
+  const { fileName, contentType } = req.body;
+
+  if (!fileName || !contentType) {
+    return res
+      .status(400)
+      .json({ message: "fileName と contentType は必須です" });
+  }
+
+  if (!contentType.startsWith("image/")) {
+    return res.status(400).json({ message: "画像ファイルのみアップロード可能です" });
+  }
+
+  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
+    return res.status(500).json({
+      message:
+        "サーバー環境変数が不足しています（SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY）",
+    });
+  }
+
+  try {
+    const extension = fileName.includes(".")
+      ? fileName.split(".").pop().toLowerCase()
+      : "jpg";
+    const safeExtension = /^[a-z0-9]+$/.test(extension) ? extension : "jpg";
+    const objectPath = `${req.userId}/${Date.now()}-${crypto.randomUUID()}.${safeExtension}`;
+
+    const response = await fetch(
+      `${SUPABASE_URL}/storage/v1/object/upload/sign/${SUPABASE_STORAGE_BUCKET}/${objectPath}`,
+      {
+        method: "POST",
+        headers: {
+          apikey: SUPABASE_SERVICE_ROLE_KEY,
+          Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ upsert: false }),
+      },
+    );
+
+    if (!response.ok) {
+      const errorText = await response.text();
+      return res.status(500).json({
+        message: "署名URLの発行に失敗しました",
+        detail: errorText,
+      });
+    }
+
+    const data = await response.json();
+    const signedUrl = `${SUPABASE_URL}/storage/v1${data.url}`;
+    const publicUrl = `${SUPABASE_URL}/storage/v1/object/public/${SUPABASE_STORAGE_BUCKET}/${objectPath}`;
+
+    return res.status(200).json({
+      signedUrl,
+      publicUrl,
+      path: objectPath,
+    });
+  } catch (error) {
+    console.error("署名URL発行エラー:", error);
+    return res.status(500).json({ message: "サーバーエラーです" });
   }
 });
 
