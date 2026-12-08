@@ -1,9 +1,9 @@
 const jwt = require("jsonwebtoken");
 
 function isAuthenticated(req, res, next) {
-  const token = req.headers.authorization.split(" ")[1];
+  const [scheme, token] = req.headers.authorization?.split(" ") ?? [];
 
-  if (!token) {
+  if (scheme?.toLowerCase() !== "bearer" || !token) {
     return res.status(401).json({ message: "権限がありません。" });
   }
 

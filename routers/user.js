@@ -14,7 +14,12 @@ router.get("/find", isAuthenticated, async (req, res) => {
     }
 
     res.status(200).json({
-      user: { id: user.id, email: user.email, username: user.username },
+      user: {
+        id: user.id,
+        email: user.email,
+        username: user.username,
+        accountId: user.accountId,
+      },
     });
   } catch (error) {
     res.status(500).json({ message: error.message });

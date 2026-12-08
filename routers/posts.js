@@ -162,6 +162,7 @@ router.get("/get_parent_post/:parentId", isAuthenticated, async (req, res) => {
         content: true,
         createdAt: true,
         authorId: true,
+        mediaUrl: true,
         author: {
           select: {
             id: true,
@@ -378,6 +379,40 @@ router.get("/:userId", async (req, res) => {
     });
 
     return res.status(200).json(userPosts);
+  } catch (error) {
+    console.error(error);
+    return res.status(500).json({ message: "サーバーエラーです" });
+  }
+});
+
+// ログインユーザーの投稿に届いた返信を取得
+router.get("/reply/:userId", isAuthenticated, async (req, res) => {
+  if (req.params.userId !== String(req.userId)) {
+    return res.status(403).json({ message: "この一覧を取得する権限がありません。" });
+  }
+
+  try {
+    const userReplyPosts = await prisma.post.findMany({
+      where: { parent: { authorId: req.userId } },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: 10,
+      select: {
+        id: true,
+        content: true,
+        createdAt: true,
+        authorId: true,
+        author: {
+          select: {
+            username: true,
+            accountId: true,
+            profile: { select: { profileImageUrl: true } },
+          },
+        },
+        parent: { select: { content: true, mediaUrl: true } },
+      },
+    });
+
+    return res.status(200).json(userReplyPosts);
   } catch (error) {
     console.error(error);
     return res.status(500).json({ message: "サーバーエラーです" });
