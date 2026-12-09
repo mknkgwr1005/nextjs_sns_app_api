@@ -27,6 +27,8 @@ model User {
   following Follow[] @relation("FollowingRelation")
   likes    Like[]
   reposts  Repost[]
+  receivedNotifications Notification[] @relation("NotificationRecipient")
+  sentNotifications Notification[] @relation("NotificationActor")
 }
 
 model Post {
@@ -41,6 +43,8 @@ model Post {
   likes     Like[]
   mediaUrl  String?  // 画像や動画のURL
   reposts   Repost[]
+  targetNotifications Notification[] @relation("NotificationTargetPost")
+  replyNotifications Notification[] @relation("NotificationReplyPost")
 }
 
 model Profile {
@@ -69,6 +73,7 @@ model Like {
 
   user    User @relation(fields: [userId], references: [id])
   post    Post @relation(fields: [postId], references: [id])
+  notification Notification?
 
   @@unique([userId, postId])
 }
@@ -81,6 +86,36 @@ model Repost{
 
   user    User @relation(fields: [userId], references: [id])
   post    Post @relation(fields: [postId], references: [id])
+  notification Notification?
 
   @@unique([userId, postId])
+}
+
+enum NotificationType {
+  LIKE
+  REPOST
+  REPLY
+}
+
+model Notification {
+  id          Int              @id @default(autoincrement())
+  type        NotificationType
+  recipientId Int
+  actorId     Int
+  postId      Int
+  likeId      Int?             @unique
+  repostId    Int?             @unique
+  replyPostId Int?             @unique
+  createdAt   DateTime         @default(now())
+  readAt      DateTime?
+
+  recipient User    @relation("NotificationRecipient", fields: [recipientId], references: [id])
+  actor     User    @relation("NotificationActor", fields: [actorId], references: [id])
+  post      Post    @relation("NotificationTargetPost", fields: [postId], references: [id])
+  like      Like?   @relation(fields: [likeId], references: [id])
+  repost    Repost? @relation(fields: [repostId], references: [id])
+  replyPost Post?   @relation("NotificationReplyPost", fields: [replyPostId], references: [id])
+
+  @@index([recipientId, createdAt])
+  @@index([postId])
 }

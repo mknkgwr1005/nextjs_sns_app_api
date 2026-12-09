@@ -122,19 +122,39 @@ router.post("/reply/:parentId", isAuthenticated, async (req, res) => {
   }
 
   try {
-    const newPost = await prisma.post.create({
-      data: {
-        content,
-        authorId: req.userId,
-        parentId: parentId,
-      },
-      include: {
-        author: {
-          include: {
-            profile: true,
+    const newPost = await prisma.$transaction(async (tx) => {
+      const parent = await tx.post.findUniqueOrThrow({
+        where: { id: parentId },
+        select: { authorId: true },
+      });
+      const reply = await tx.post.create({
+        data: {
+          content,
+          authorId: req.userId,
+          parentId: parentId,
+        },
+        include: {
+          author: {
+            include: {
+              profile: true,
+            },
           },
         },
-      },
+      });
+
+      if (parent.authorId !== req.userId) {
+        await tx.notification.create({
+          data: {
+            type: "REPLY",
+            recipientId: parent.authorId,
+            actorId: req.userId,
+            postId: parentId,
+            replyPostId: reply.id,
+          },
+        });
+      }
+
+      return reply;
     });
 
     const formattedPost = {
@@ -388,7 +408,9 @@ router.get("/:userId", async (req, res) => {
 // ログインユーザーの投稿に届いた返信を取得
 router.get("/reply/:userId", isAuthenticated, async (req, res) => {
   if (req.params.userId !== String(req.userId)) {
-    return res.status(403).json({ message: "この一覧を取得する権限がありません。" });
+    return res
+      .status(403)
+      .json({ message: "この一覧を取得する権限がありません。" });
   }
 
   try {
@@ -420,42 +442,48 @@ router.get("/reply/:userId", isAuthenticated, async (req, res) => {
 });
 
 // ユーザーのポストにいいねをする
-router.post("/add_like", async (req, res) => {
-  const { postId, userId } = req.body;
+router.post("/add_like", isAuthenticated, async (req, res) => {
+  const { postId } = req.body;
+  const userId = req.userId;
 
   try {
-    // いいねの確認
-    const existingLike = await prisma.like.findUnique({
-      where: {
-        userId_postId: {
-          userId: userId,
-          postId: postId,
-        },
-      },
+    const newLike = await prisma.$transaction(async (tx) => {
+      const existingLike = await tx.like.findUnique({
+        where: { userId_postId: { userId, postId } },
+      });
+
+      if (existingLike) {
+        await tx.notification.deleteMany({ where: { likeId: existingLike.id } });
+        await tx.like.delete({ where: { id: existingLike.id } });
+        return null;
+      }
+
+      const like = await tx.like.create({
+        data: { postId, userId },
+        include: { post: { select: { authorId: true } } },
+      });
+      const { post, ...newLike } = like;
+
+      if (post.authorId !== userId) {
+        await tx.notification.create({
+          data: {
+            type: "LIKE",
+            recipientId: post.authorId,
+            actorId: userId,
+            postId,
+            likeId: newLike.id,
+          },
+        });
+      }
+
+      return newLike;
     });
 
-    // いいね解除
-    if (existingLike) {
-      await prisma.like.delete({
-        where: {
-          userId_postId: {
-            userId: userId,
-            postId: postId,
-          },
-        },
-      });
+    if (!newLike) {
       return res
         .status(200)
         .json({ message: "いいね解除しました", isLiked: false });
     }
-
-    // いいねをつける
-    const newLike = await prisma.like.create({
-      data: {
-        postId: postId,
-        userId: userId,
-      },
-    });
 
     return res.status(201).json({ newLike, isLiked: true });
   } catch (error) {
@@ -465,60 +493,61 @@ router.post("/add_like", async (req, res) => {
 });
 
 // ユーザーのポストをリポストをする
-router.post("/add_repost", async (req, res) => {
-  const { postId, userId } = req.body;
+router.post("/add_repost", isAuthenticated, async (req, res) => {
+  const { postId } = req.body;
+  const userId = req.userId;
 
   try {
-    // すでにリポストしていないか確認
-    const existing = await prisma.repost.findUnique({
-      where: {
-        userId_postId: {
-          userId: userId,
-          postId: postId,
-        },
-      },
-    });
-
-    if (existing) {
-      await prisma.repost.delete({
-        where: {
-          userId_postId: {
-            userId: userId,
-            postId: postId,
-          },
-        },
+    const repostWithUser = await prisma.$transaction(async (tx) => {
+      const existing = await tx.repost.findUnique({
+        where: { userId_postId: { userId, postId } },
       });
-      return res
-        .status(409)
-        .json({ message: "リポストを解除しました", isReposted: false });
-    }
 
-    // 新規リポスト
-    const repost = await prisma.repost.create({
-      data: {
-        userId: userId,
-        postId: postId,
-      },
-    });
+      if (existing) {
+        await tx.notification.deleteMany({ where: { repostId: existing.id } });
+        await tx.repost.delete({ where: { id: existing.id } });
+        return null;
+      }
 
-    const repostWithUser = await prisma.repost.findUnique({
-      where: { id: repost.id },
-      include: {
-        user: { include: { profile: true } },
-        post: {
-          include: {
-            author: { include: { profile: true } },
-            likes: true,
-            replies: {
-              include: {
-                likes: true,
-                author: { include: { profile: true } },
+      const repost = await tx.repost.create({
+        data: { userId, postId },
+        include: {
+          user: { include: { profile: true } },
+          post: {
+            include: {
+              author: { include: { profile: true } },
+              likes: true,
+              replies: {
+                include: {
+                  likes: true,
+                  author: { include: { profile: true } },
+                },
               },
             },
           },
         },
-      },
+      });
+
+      if (repost.post.authorId !== userId) {
+        await tx.notification.create({
+          data: {
+            type: "REPOST",
+            recipientId: repost.post.authorId,
+            actorId: userId,
+            postId,
+            repostId: repost.id,
+          },
+        });
+      }
+
+      return repost;
     });
+
+    if (!repostWithUser) {
+      return res
+        .status(409)
+        .json({ message: "リポストを解除しました", isReposted: false });
+    }
 
     return res.status(201).json({
       type: "repost",
@@ -573,17 +602,42 @@ router.post("/get_post_status", async (req, res) => {
 });
 
 router.delete("/delete_post", isAuthenticated, async (req, res) => {
-  const { postId, userId, content } = req.query;
+  const { postId, content } = req.query;
+  const id = parseInt(postId);
 
   try {
-    const targetPost = await prisma.post.delete({
-      where: { id: parseInt(postId), authorId: userId, content: content },
+    const targetPost = await prisma.$transaction(async (tx) => {
+      await tx.notification.deleteMany({
+        where: { OR: [{ postId: id }, { replyPostId: id }] },
+      });
+      return tx.post.delete({
+        where: { id, authorId: req.userId, content },
+      });
     });
 
     return res.status(201).json(targetPost);
   } catch (error) {
     console.error(error);
     return res.status(401).json("ポストを削除できませんでした");
+  }
+});
+
+router.post("/get_notification", isAuthenticated, async (req, res) => {
+  try {
+    const notifications = await prisma.notification.findMany({
+      where: {
+        recipientId: req.userId,
+      },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      include: {
+        actor: { select: { username: true } },
+        post: { select: { content: true } },
+      },
+    });
+    return res.status(200).json(notifications);
+  } catch (error) {
+    console.error("通知の取得に失敗しました", error);
+    return res.status(500).json("情報を取得できませんでした");
   }
 });
 
