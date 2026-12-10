@@ -1,3 +1,4 @@
+const { randomUUID } = require("node:crypto");
 const router = require("express").Router();
 const isAuthenticated = require("../middlewares/isAuthenticated");
 
@@ -212,8 +213,19 @@ router.get("/get_latest_post", isAuthenticated, async (req, res) => {
   }
   const searchText = searchWord?.replace(/　/g, " ").trim();
   const contentFilter = searchText?.replace(/[\\%_]/g, "\\$&");
+  const requestId = randomUUID();
+  const authorSelect = {
+    username: true,
+    accountId: true,
+    profile: { select: { profileImageUrl: true } },
+  };
 
   try {
+    console.log("[get_latest_post] 通常投稿の取得開始", {
+      requestId,
+      postLength,
+    });
+    const postsStartedAt = performance.now();
     const latestPosts = await prisma.post.findMany({
       where: {
         parentId: null,
@@ -226,20 +238,17 @@ router.get("/get_latest_post", isAuthenticated, async (req, res) => {
         replies: {
           include: {
             likes: true,
-            author: {
-              include: {
-                profile: true,
-              },
-            },
+            author: { select: authorSelect },
           },
         },
-        author: {
-          include: {
-            profile: true,
-          },
-        },
+        author: { select: authorSelect },
         _count: { select: { replies: true, likes: true, reposts: true } },
       },
+    });
+    console.log("[get_latest_post] 通常投稿の取得", {
+      requestId,
+      durationMs: Number((performance.now() - postsStartedAt).toFixed(2)),
+      rows: latestPosts.length,
     });
 
     const formattedPosts = latestPosts.map((p) => ({
@@ -250,28 +259,36 @@ router.get("/get_latest_post", isAuthenticated, async (req, res) => {
 
     if (searchText) return res.json(formattedPosts);
 
+    console.log("[get_latest_post] リポストの取得開始", {
+      requestId,
+      postLength,
+    });
+    const repostsStartedAt = performance.now();
+
     const reposts = await prisma.repost.findMany({
       take: postLength,
       orderBy: { createdAt: "desc" },
       include: {
-        user: { include: { profile: true } }, // ← リポストした人
+        user: { select: { username: true } },
         post: {
           include: {
-            author: { include: { profile: true } },
+            author: { select: authorSelect },
             likes: true,
             replies: {
               include: {
                 likes: true,
-                author: {
-                  include: {
-                    profile: true,
-                  },
-                },
+                author: { select: authorSelect },
               },
             },
           },
         },
       },
+    });
+
+    console.log("[get_latest_post] リポストの取得", {
+      requestId,
+      durationMs: Number((performance.now() - repostsStartedAt).toFixed(2)),
+      rows: reposts.length,
     });
 
     const formattedReposts = reposts.map((r) => ({
@@ -287,7 +304,7 @@ router.get("/get_latest_post", isAuthenticated, async (req, res) => {
 
     return res.json(timeline);
   } catch (error) {
-    console.log(error);
+    console.error("[get_latest_post] 取得失敗", { requestId, error });
     res.status(500).json({ message: "サーバーエラーです" });
   }
 });
@@ -453,7 +470,9 @@ router.post("/add_like", isAuthenticated, async (req, res) => {
       });
 
       if (existingLike) {
-        await tx.notification.deleteMany({ where: { likeId: existingLike.id } });
+        await tx.notification.deleteMany({
+          where: { likeId: existingLike.id },
+        });
         await tx.like.delete({ where: { id: existingLike.id } });
         return null;
       }
