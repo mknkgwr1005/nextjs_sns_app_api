@@ -9,6 +9,30 @@ const { PrismaClient } = require("@prisma/client");
 const prisma = new PrismaClient({ log: [{ emit: "event", level: "query" }] });
 global.prisma = prisma;
 const app = require("express")();
+const breakdown = process.argv.includes("--latest-breakdown");
+
+if (breakdown) {
+  app.use((req, res, next) => {
+    const enteredAt = performance.now();
+    const json = res.json;
+    res.json = function (body) {
+      const jsonStartedAt = performance.now();
+      const send = this.send;
+      // Express passes the serialized JSON string to send().
+      this.send = function (payload) {
+        const now = performance.now();
+        this.setHeader("Server-Timing", [
+          `route;dur=${(jsonStartedAt - enteredAt).toFixed(2)}`,
+          `json;dur=${(now - jsonStartedAt).toFixed(2)}`,
+        ].join(", "));
+        return send.call(this, payload);
+      };
+      return json.call(this, body);
+    };
+    next();
+  });
+}
+
 app.use("/api/posts", (req, res, next) => {
   const allowed =
     (req.method === "GET" && ["/get_latest_post", "/get_following_post"].includes(req.path)) ||
@@ -30,10 +54,11 @@ prisma.$on("query", ({ duration }) => durations.push(duration));
 prisma.$use(async ({ model, action, ...params }, next) => {
   // Requests run serially, so emitted queries belong to the current Prisma call.
   const start = durations.length;
+  const startedAt = performance.now();
   const rows = await next({ model, action, ...params });
   if (action === "findMany") {
     const queries = durations.slice(start);
-    groups.push({ model, queries: queries.length, dbMs: queries.reduce((total, time) => total + time, 0), rows: rows.length });
+    groups.push({ model, queries: queries.length, dbMs: queries.reduce((total, time) => total + time, 0), rows: rows.length, prismaMs: Math.round(performance.now() - startedAt) });
   }
   return rows;
 });
@@ -147,10 +172,47 @@ async function compareOperations() {
   }
 }
 
+async function measureLatestBreakdown() {
+  const trials = Number(process.env.TIMELINE_BENCHMARK_TRIALS ?? 30);
+  if (!Number.isSafeInteger(trials) || trials < 1) throw new RangeError("Invalid trial count");
+  for (let trial = 0; trial <= trials; trial++) {
+    durations.length = 0;
+    groups.length = 0;
+    const startedAt = performance.now();
+    const url = `http://127.0.0.1:${server.address().port}/api/posts/get_latest_post?postLength=10`;
+    const response = await fetch(url, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(20000),
+    });
+    const headersAt = performance.now();
+    const body = await response.arrayBuffer();
+    const finishedAt = performance.now();
+    if (!response.ok) throw new Error(`HTTP ${response.status} get_latest_post`);
+    log(JSON.stringify({
+      trial,
+      cold: trial === 0,
+      totalMs: Math.round(finishedAt - startedAt),
+      responseHeadersMs: Math.round(headersAt - startedAt),
+      bodyReadMs: Math.round(finishedAt - headersAt),
+      serverTiming: response.headers.get("server-timing"),
+      queries: durations.length,
+      dbMs: durations.reduce((sum, duration) => sum + duration, 0),
+      groups: [...groups],
+      bytes: body.byteLength,
+    }));
+  }
+}
+
 async function main() {
   try {
     const originalError = console.error;
     console.error = () => originalError("Timeline route reported an error");
+    if (breakdown) {
+      server = app.listen(0, "127.0.0.1");
+      await once(server, "listening");
+      await measureLatestBreakdown();
+      return;
+    }
     const user = await prisma.user.findUnique({ where: { id: userId }, select: { id: true } });
     if (!user) throw new Error("Benchmark user does not exist");
     server = app.listen(0, "127.0.0.1");
